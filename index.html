@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>害蟲積溫模型 Pest Degree-Days</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC",sans-serif;background:#1d1408;color:#f7ecd8}
+header{padding:22px 18px 8px;max-width:1100px;margin:auto}h1{margin:0;font-size:clamp(24px,5vw,40px)}h1 span{color:#ffb84d;font-size:.55em;display:block;letter-spacing:.12em}
+.sub{color:#e2cda6;line-height:1.6}.wrap{max-width:1100px;margin:auto;padding:14px;display:grid;grid-template-columns:320px 1fr;gap:16px}
+@media(max-width:760px){.wrap{grid-template-columns:1fr}}
+.card{background:#2b1f0e;border:1px solid #5a431c;border-radius:16px;padding:16px}
+label{display:block;margin:12px 0 4px;font-size:14px}input[type=range]{width:100%;accent-color:#ff9f2e}select,button{width:100%;padding:10px;border-radius:10px;border:1px solid #7a5c24;background:#1d1408;color:#fff}
+button{background:#b96a00;font-weight:700;cursor:pointer;margin-top:12px}.val{float:right;color:#ffe28a}
+canvas{width:100%;height:300px;background:#140d04;border-radius:12px;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}.stat{background:#1d1408;border-radius:12px;padding:12px}.stat b{display:block;font-size:21px;color:#ffe28a}.stat span{font-size:12px;color:#cbb287}
+footer{max-width:1100px;margin:auto;padding:10px 18px 28px;color:#b89f72;font-size:13px;line-height:1.7}.tag{display:inline-block;background:#5a4a12;color:#ffe28a;border-radius:999px;padding:2px 9px;font-size:12px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:8px}
+</style></head><body>
+<header><h1>🐛 害蟲積溫模型 <span>PEST DEGREE-DAYS · PHENOLOGY + DISPERSAL</span></h1>
+<p class="sub">以有效積溫（degree-days）驅動卵→幼蟲→蛹→成蟲的發育進程，成蟲再依風向偏置的高斯擴散核在田區格網上擴散。最佳噴藥日不是看日曆，而是掃描每一天噴藥後季末族群、由模擬自己浮現。 <span class="tag">參數為示意值</span></p></header>
+<div class="wrap">
+<section class="card"><h2>控制</h2>
+<label>害蟲（門檻示意）</label><select id="pest"><option value="moth">夜蛾類 Moth</option><option value="aphid">蚜蟲 Aphid</option><option value="beetle">甲蟲 Beetle</option></select>
+<label>日均溫 °C <span class="val" id="v-tmean"></span></label><input type="range" id="tmean" min="12" max="36" step="0.5" value="26">
+<label>日溫差（±°C） <span class="val" id="v-tamp"></span></label><input type="range" id="tamp" min="0" max="10" step="0.5" value="5">
+<label>升溫趨勢 °C/季 <span class="val" id="v-trend"></span></label><input type="range" id="trend" min="-4" max="8" step="0.5" value="3">
+<label>風速（擴散偏置） <span class="val" id="v-wind"></span></label><input type="range" id="wind" min="0" max="5" step="0.25" value="1.5">
+<label>風向 °（0=向東） <span class="val" id="v-wdir"></span></label><input type="range" id="wdir" min="0" max="360" step="15" value="45">
+<label>噴藥日（第 N 天） <span class="val" id="v-spray"></span></label><input type="range" id="spray" min="0" max="119" step="1" value="45">
+<label>藥劑效力 % <span class="val" id="v-eff"></span></label><input type="range" id="eff" min="30" max="99" step="1" value="85">
+<button id="bestBtn">🎯 找最佳噴藥日</button>
+<p id="bestOut" style="line-height:1.6;color:#ffe28a"></p>
+<div class="legend"><span>🥚 卵</span><span>🐛 幼蟲（最脆弱）</span><span>🫘 蛹（最耐藥）</span><span>🦋 成蟲（擴散繁殖）</span></div>
+</section>
+<section>
+<div class="card"><h2>田區密度熱圖（季末，含擴散）</h2><canvas id="grid" width="560" height="300"></canvas>
+<div class="stats">
+<div class="stat"><b id="s-dd">–</b><span>季總積溫 DD</span></div>
+<div class="stat"><b id="s-larva">–</b><span>幼蟲高峰日</span></div>
+<div class="stat"><b id="s-adult">–</b><span>成蟲首現日</span></div>
+<div class="stat"><b id="s-final">–</b><span>季末總族群（相對）</span></div>
+<div class="stat"><b id="s-nospray">–</b><span>不噴藥季末族群</span></div>
+<div class="stat"><b id="s-red">–</b><span>噴藥削減 %</span></div>
+</div></div>
+<div class="card" style="margin-top:16px"><h2>各齡期族群與累積積溫</h2><canvas id="chart" width="720" height="300"></canvas>
+<p class="sub">藥劑效力依齡期加權（示意）：幼蟲 1.0、成蟲 0.8、卵 0.4、蛹 0.15。噴在蛹期高峰多半浪費；噴在幼蟲高峰、成蟲產卵前效果最大——用上方按鈕驗證。</p></div>
+</section></div>
+<footer>免責聲明：非營利教育用途，模型為教學示意，參數為示意值，非農業專業建議。實際防治請依在地監測、誘引器數據與植物保護專業人員意見，並遵守農藥標示與法規。</footer>
+<script>
+"use strict";
+// ---------- Degree-day core ----------
+// Single-sine / average hybrid: integrate max(0,min(T(t),upper)-base) over a sinusoidal day (numeric, 24 steps).
+function degreeDay(tmin,tmax,base,upper){
+  if(tmax<=base)return 0;
+  var mean=(tmin+tmax)/2, amp=(tmax-tmin)/2, sum=0, N=24;
+  for(var i=0;i<N;i++){var T=mean+amp*Math.sin((i+0.5)/N*2*Math.PI-Math.PI/2);
+    sum+=Math.max(0,Math.min(T,upper==null?1e9:upper)-base);}
+  return sum/N;
+}
+var PESTS={
+  moth:{name:"夜蛾類",base:10,upper:34,egg:60,larva:220,pupa:160,fecundity:3.2},
+  aphid:{name:"蚜蟲",base:5,upper:30,egg:30,larva:90,pupa:40,fecundity:2.4},
+  beetle:{name:"甲蟲",base:11,upper:33,egg:90,larva:320,pupa:200,fecundity:2.0}
+};
+function stageThresholds(p){return{eggEnd:p.egg,larvaEnd:p.egg+p.larva,pupaEnd:p.egg+p.larva+p.pupa,generation:p.egg+p.larva+p.pupa};}
+// Fraction of a cohort in each stage given accumulated DD since oviposition (logistic spread, 示意 sigma=12% of stage)
+function stageFractions(p,dd){
+  var th=stageThresholds(p);
+  function cdf(x,mu){var s=Math.max(6,0.12*mu);return 1/(1+Math.exp(-(x-mu)/s));}
+  var pastEgg=cdf(dd,th.eggEnd),pastLarva=cdf(dd,th.larvaEnd),pastPupa=cdf(dd,th.pupaEnd);
+  return{egg:1-pastEgg,larva:Math.max(0,pastEgg-pastLarva),pupa:Math.max(0,pastLarva-pastPupa),adult:pastPupa};
+}
+var SUSCEPT={egg:0.4,larva:1.0,pupa:0.15,adult:0.8};
+// Wind-biased Gaussian dispersal kernel weight for offset (dx,dy)
+function kernelWeight(dx,dy,windSpeed,windDirDeg,sigma){
+  sigma=sigma||1.6;
+  var rad=windDirDeg*Math.PI/180, mx=Math.cos(rad)*windSpeed*0.55, my=Math.sin(rad)*windSpeed*0.55;
+  var ex=dx-mx, ey=dy-my;
+  return Math.exp(-(ex*ex+ey*ey)/(2*sigma*sigma));
+}
+// Disperse a flat grid (size n×n); fraction `mobility` moves per kernel, rest stays. Mass conserved (edges renormalized per source).
+function disperse(grid,n,windSpeed,windDirDeg,mobility,sigma){
+  var out=new Array(n*n).fill(0), R=3;
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){
+    var v=grid[y*n+x]; if(v===0)continue;
+    var stay=v*(1-mobility); out[y*n+x]+=stay;
+    var wsum=0,ws=[];
+    for(var dy=-R;dy<=R;dy++)for(var dx=-R;dx<=R;dx++){
+      var nx=x+dx,ny=y+dy; if(nx<0||ny<0||nx>=n||ny>=n)continue;
+      var w=kernelWeight(dx,dy,windSpeed,windDirDeg,sigma); ws.push([ny*n+nx,w]); wsum+=w;
+    }
+    var move=v*mobility;
+    for(var i=0;i<ws.length;i++)out[ws[i][0]]+=move*ws[i][1]/wsum;
+  }
+  return out;
+}
+function gridSum(g){return g.reduce(function(a,b){return a+b;},0);}
+function gridCentroid(g,n){var sx=0,sy=0,s=0;for(var y=0;y<n;y++)for(var x=0;x<n;x++){var v=g[y*n+x];sx+=x*v;sy+=y*v;s+=v;}return s>0?{x:sx/s,y:sy/s}:{x:0,y:0};}
+// Full season: cohorts by oviposition day (DD-age tracked), grid holds total density; adults reproduce & disperse.
+function simulate(opts){
+  var p=typeof opts.pest==="string"?PESTS[opts.pest]:opts.pest;
+  var days=opts.days||120, n=opts.gridN||16;
+  var grid=new Array(n*n).fill(0);
+  var c=Math.floor(n/2); grid[c*n+c]=100; grid[c*n+c+1]=40; grid[(c+1)*n+c]=40; // initial hotspot (示意)
+  var cohorts=[{dd:0,amount:180}]; // initial eggs
+  var cumDD=0,daily=[],sprayed=false;
+  for(var d=0;d<days;d++){
+    var tmean=opts.tmean+(opts.trend||0)*d/days;
+    var dd=degreeDay(tmean-opts.tamp,tmean+opts.tamp,p.base,p.upper);
+    cumDD+=dd;
+    cohorts.forEach(function(co){co.dd+=dd;});
+    // stage totals
+    var tot={egg:0,larva:0,pupa:0,adult:0};
+    cohorts.forEach(function(co){var f=stageFractions(p,co.dd);for(var k in tot)tot[k]+=co.amount*f[k];});
+    // spray: kill fraction = efficacy × susceptibility, applied per cohort by its stage mix
+    if(opts.sprayDay!=null && d===opts.sprayDay && !sprayed){
+      sprayed=true; var eff=(opts.efficacy==null?0.85:opts.efficacy);
+      cohorts.forEach(function(co){var f=stageFractions(p,co.dd);
+        var kill=eff*(f.egg*SUSCEPT.egg+f.larva*SUSCEPT.larva+f.pupa*SUSCEPT.pupa+f.adult*SUSCEPT.adult);
+        co.amount*=Math.max(0,1-kill);});
+      var gkill=eff*0.8; grid=grid.map(function(v){return v*(1-gkill);});
+      tot={egg:0,larva:0,pupa:0,adult:0};
+      cohorts.forEach(function(co){var f=stageFractions(p,co.dd);for(var k in tot)tot[k]+=co.amount*f[k];});
+    }
+    // reproduction: adults lay eggs (logistic cap on total, 示意 carrying capacity)
+    var total=tot.egg+tot.larva+tot.pupa+tot.adult;
+    var cap=opts.capacity||20000;
+    var births=tot.adult*p.fecundity*0.06*Math.max(0,1-total/cap);
+    if(births>0.01)cohorts.push({dd:0,amount:births});
+    // background mortality + prune tiny/ancient cohorts (adults die after ~1.6 generations of DD)
+    var gen=stageThresholds(p).generation;
+    cohorts=cohorts.filter(function(co){co.amount*=0.995;return co.amount>0.05&&co.dd<gen*1.7;});
+    // grid: growth toward cohort total + adult dispersal every day
+    var target=total+births, gs=gridSum(grid);
+    if(gs>0)grid=grid.map(function(v){return v*target/gs;});
+    var mobility=Math.min(0.65,0.12+0.35*(tot.adult/Math.max(1,total)));
+    grid=disperse(grid,n,opts.wind||0,opts.windDir||0,mobility,1.6);
+    daily.push({day:d,dd:dd,cumDD:cumDD,egg:tot.egg,larva:tot.larva,pupa:tot.pupa,adult:tot.adult,total:total,births:births});
+  }
+  var finalTotal=daily.length?daily[daily.length-1].total:0;
+  return{daily:daily,grid:grid,gridN:n,cumDD:cumDD,finalTotal:finalTotal,centroid:gridCentroid(grid,n)};
+}
+function bestSprayDay(opts){
+  var best=null,rows=[];
+  for(var d=0;d<(opts.days||120);d+=2){
+    var r=simulate(Object.assign({},opts,{sprayDay:d,gridN:8}));
+    rows.push({day:d,finalTotal:r.finalTotal});
+    if(!best||r.finalTotal<best.finalTotal)best={day:d,finalTotal:r.finalTotal};
+  }
+  return{best:best,rows:rows};
+}
+// ---------- UI ----------
+var state={result:null};
+function $(id){return document.getElementById(id);}
+function readOpts(){return{pest:$("pest").value,tmean:+$("tmean").value,tamp:+$("tamp").value,trend:+$("trend").value,wind:+$("wind").value,windDir:+$("wdir").value,sprayDay:+$("spray").value,efficacy:+$("eff").value/100,days:120,gridN:16};}
+function drawGrid(r){
+  var c=$("grid");if(!c)return;var ctx=null;try{ctx=c.getContext("2d");}catch(e){}if(!ctx)return;
+  var n=r.gridN,W=c.width,H=c.height,cell=Math.min(W,H)/n,ox=(W-cell*n)/2;
+  var mx=Math.max.apply(null,r.grid.concat([1e-9]));
+  ctx.clearRect(0,0,W,H);
+  for(var y=0;y<n;y++)for(var x=0;x<n;x++){var v=r.grid[y*n+x]/mx;
+    ctx.fillStyle="rgb("+Math.round(30+225*v)+","+Math.round(20+120*Math.pow(v,0.6))+","+Math.round(10+30*(1-v))+")";
+    ctx.fillRect(ox+x*cell,y*cell,cell-1,cell-1);}
+  ctx.fillStyle="#fff";ctx.font="12px sans-serif";ctx.fillText("亮=高密度；風向 "+$("wdir").value+"°",10,H-8);
+}
+function drawChart(r){
+  var c=$("chart");if(!c)return;var ctx=null;try{ctx=c.getContext("2d");}catch(e){}if(!ctx)return;
+  var W=c.width,H=c.height;ctx.clearRect(0,0,W,H);
+  var mx=1;r.daily.forEach(function(d){mx=Math.max(mx,d.egg,d.larva,d.pupa,d.adult);});
+  var series=[["egg","#ffe28a"],["larva","#7ee787"],["pupa","#c792ea"],["adult","#ff7b72"]];
+  series.forEach(function(s){ctx.strokeStyle=s[1];ctx.lineWidth=2;ctx.beginPath();
+    r.daily.forEach(function(d,i){var x=30+i/(r.daily.length-1)*(W-40),y=H-24-(d[s[0]]/mx)*(H-48);i?ctx.lineTo(x,y):ctx.moveTo(x,y);});ctx.stroke();});
+  ctx.lineWidth=1;var sx=30+(+$("spray").value)/(r.daily.length-1)*(W-40);
+  ctx.strokeStyle="#4db2ff";ctx.setLineDash([5,4]);ctx.beginPath();ctx.moveTo(sx,10);ctx.lineTo(sx,H-24);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#f7ecd8";ctx.font="12px sans-serif";
+  ctx.fillText("黃=卵 綠=幼蟲 紫=蛹 紅=成蟲 藍虛線=噴藥日",32,20);
+}
+function render(){
+  ["tmean","tamp","trend","wind","wdir","spray","eff"].forEach(function(id){var el=$("v-"+id);if(el)el.textContent=$(id).value;});
+  var opts=readOpts(),r=simulate(opts),no=simulate(Object.assign({},opts,{sprayDay:null}));
+  state.result=r;state.noSpray=no;state.opts=opts;
+  var larvaPeak=r.daily.reduce(function(a,d){return d.larva>a.larva?d:a;},r.daily[0]);
+  var adultFirst=r.daily.find(function(d){return d.adult>5;});
+  $("s-dd").textContent=r.cumDD.toFixed(0);
+  $("s-larva").textContent="第 "+larvaPeak.day+" 天";
+  $("s-adult").textContent=adultFirst?"第 "+adultFirst.day+" 天":"未出現";
+  $("s-final").textContent=r.finalTotal.toFixed(0);
+  $("s-nospray").textContent=no.finalTotal.toFixed(0);
+  $("s-red").textContent=no.finalTotal>0?Math.max(0,(1-r.finalTotal/no.finalTotal)*100).toFixed(0)+"%":"–";
+  drawGrid(r);drawChart(r);
+}
+["pest","tmean","tamp","trend","wind","wdir","spray","eff"].forEach(function(id){var el=$(id);if(el){el.addEventListener("input",render);el.addEventListener("change",render);}});
+var bb=$("bestBtn");if(bb)bb.addEventListener("click",function(){var o=bestSprayDay(readOpts());state.best=o;
+  $("spray").value=o.best.day;render();
+  $("bestOut").textContent="模擬最佳噴藥日：第 "+o.best.day+" 天（季末族群 "+o.best.finalTotal.toFixed(0)+"）。注意這是掃描結果，隨溫度與藥效而變。";});
+render();
+window.__app={degreeDay:degreeDay,stageThresholds:stageThresholds,stageFractions:stageFractions,kernelWeight:kernelWeight,disperse:disperse,gridSum:gridSum,gridCentroid:gridCentroid,simulate:simulate,bestSprayDay:bestSprayDay,PESTS:PESTS,SUSCEPT:SUSCEPT,state:state};
+</script></body></html>
